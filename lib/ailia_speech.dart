@@ -3547,6 +3547,35 @@ class ailiaSpeechFFI {
   late final _ailiaSpeechGetQNNModelName = _ailiaSpeechGetQNNModelNamePtr
       .asFunction<int Function(ffi.Pointer<ffi.Pointer<ffi.Char>>)>();
 
+  /// Gets the model name used in precompiled package filenames for the current device.
+  ///
+  /// Parameters:
+  ///
+  /// - `model_name`: Storage for the model name (for example, "mt6991" or
+  ///   "qcs6490"), or null on failure. The library owns the returned string.
+  ///
+  /// Returns:
+  ///
+  /// [AILIA_STATUS_SUCCESS] on success, [AILIA_STATUS_INVALID_ARGUMENT] for a
+  /// null output pointer, or an error code otherwise.
+  ///
+  /// No instance is required. The function detects MediaTek SoCs without loading
+  /// the Neuron plug-in. Otherwise it loads the QNN plug-in on demand.
+  int ailiaSpeechGetModelName(
+    ffi.Pointer<ffi.Pointer<ffi.Char>> model_name,
+  ) {
+    return _ailiaSpeechGetModelName(
+      model_name,
+    );
+  }
+
+  late final _ailiaSpeechGetModelNamePtr = _lookup<
+          ffi.NativeFunction<
+              ffi.Int Function(ffi.Pointer<ffi.Pointer<ffi.Char>>)>>(
+      'ailiaSpeechGetModelName');
+  late final _ailiaSpeechGetModelName = _ailiaSpeechGetModelNamePtr
+      .asFunction<int Function(ffi.Pointer<ffi.Pointer<ffi.Char>>)>();
+
   /// Configures QNN graph switching.
   ///
   /// Parameters:
