@@ -428,6 +428,28 @@ class AiliaSpeechModel {
     }
   }
 
+  /// Returns the device name used in precompiled model package filenames, for
+  /// example `mt6991` or `qcs6490`. No Speech instance is required.
+  /// Throws if the model name cannot be determined.
+  static String getModelName() {
+    final api = ailia_speech_dart.ailiaSpeechFFI(
+      _ailiaCommonGetLibrary(_ailiaCommonGetSpeechPath()),
+    );
+    final output = calloc<ffi.Pointer<ffi.Char>>();
+    try {
+      final status = api.ailiaSpeechGetModelName(output);
+      if (status != ailia_speech_dart.AILIA_STATUS_SUCCESS) {
+        throw StateError('Failed to get model name. Status: $status');
+      }
+      if (output.value == ffi.nullptr) {
+        throw StateError('Model name is null');
+      }
+      return output.value.cast<Utf8>().toDartString();
+    } finally {
+      calloc.free(output);
+    }
+  }
+
   // インスタンスを作成する
   void create(
     bool liveTranscribe,
