@@ -50,6 +50,7 @@ if(AILIA_SPEECH_PROCESSOR MATCHES "^(arm64|aarch64)$")
   set(ailia_speech_bundled_libraries
     "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_SPEECH_ARCH}/libailia_speech.so"
     "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_SPEECH_ARCH}/libailia_speech_qnn.so"
+    "${CMAKE_CURRENT_SOURCE_DIR}/${AILIA_SPEECH_ARCH}/libailia_speech_neuron.so"
     PARENT_SCOPE
   )
 else()
