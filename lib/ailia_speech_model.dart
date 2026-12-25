@@ -502,6 +502,17 @@ class AiliaSpeechModel {
     malloc.free(callback);
   }
 
+  /// Selects quantization for Whisper and SenseVoice Small ONNX models after [create] and before [open].
+  /// Use AILIA_SPEECH_QUANTIZATION_NONE (default) or AILIA_SPEECH_QUANTIZATION_INT8.
+  void setQuantizationMode(int mode) {
+    final instance = ppAilia;
+    if (instance == null) {
+      throw StateError('Call create before setting quantization');
+    }
+    final status = ailiaSpeech.ailiaSpeechSetQuantizationMode(instance.value, mode);
+    throwError('ailiaSpeechSetQuantizationMode', status);
+  }
+
   // QNNのグラフスイッチングを設定する（createの後、openの前に呼び出す）
   void setQNNGraphSwitching(bool enable) {
     int status = ailiaSpeech.ailiaSpeechSetQNNGraphSwitching(
@@ -696,9 +707,13 @@ class AiliaSpeechModel {
 
   // モデルを閉じる
   void close() {
+    if (ppAilia == null) {
+      return;
+    }
     ffi.Pointer<ailia_speech_dart.AILIASpeech> net = ppAilia!.value;
     ailiaSpeech.ailiaSpeechDestroy(net);
     malloc.free(ppAilia!);
+    ppAilia = null;
 
     available = false;
   }

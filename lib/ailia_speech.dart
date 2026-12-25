@@ -2569,6 +2569,37 @@ class ailiaSpeechFFI {
       int Function(ffi.Pointer<ffi.Pointer<AILIASpeech>>, int, int, int, int,
           int, AILIASpeechApiCallback, int)>();
 
+  /// Set the quantization mode for Whisper and SenseVoice Small ONNX models.
+  ///
+  /// Parameters:
+  ///
+  /// - `net`: Instance
+  /// - `mode`: AILIA_SPEECH_QUANTIZATION_NONE (default) or AILIA_SPEECH_QUANTIZATION_INT8
+  ///
+  /// Returns:
+  ///
+  /// AILIA_STATUS_SUCCESS on success or AILIA_STATUS_UNIMPLEMENTED if INT8 is unavailable.
+  ///
+  /// Call after ailiaSpeechCreate and before opening a model. With INT8, AILIA_ENVIRONMENT_ID_AUTO
+  /// uses available accelerators alongside the CPU. Selecting the CPU environment disables acceleration.
+  int ailiaSpeechSetQuantizationMode(
+    ffi.Pointer<AILIASpeech> net,
+    int mode,
+  ) {
+    return _ailiaSpeechSetQuantizationMode(
+      net,
+      mode,
+    );
+  }
+
+  late final _ailiaSpeechSetQuantizationModePtr = _lookup<
+          ffi
+          .NativeFunction<ffi.Int Function(ffi.Pointer<AILIASpeech>, ffi.Int)>>(
+      'ailiaSpeechSetQuantizationMode');
+  late final _ailiaSpeechSetQuantizationMode =
+      _ailiaSpeechSetQuantizationModePtr
+          .asFunction<int Function(ffi.Pointer<AILIASpeech>, int)>();
+
   /// Set models into a network instance.
   ///
   /// Parameters:
@@ -4325,6 +4356,10 @@ const int AILIA_SPEECH_MODEL_TYPE_WHISPER_MULTILINGUAL_LARGE = 4;
 const int AILIA_SPEECH_MODEL_TYPE_WHISPER_MULTILINGUAL_LARGE_V3 = 5;
 
 const int AILIA_SPEECH_MODEL_TYPE_SENSEVOICE_SMALL = 10;
+
+const int AILIA_SPEECH_QUANTIZATION_NONE = 0;
+
+const int AILIA_SPEECH_QUANTIZATION_INT8 = 1;
 
 const int AILIA_SPEECH_TASK_TRANSCRIBE = 0;
 
