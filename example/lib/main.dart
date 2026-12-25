@@ -1,13 +1,12 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:wav/wav.dart';
-import 'package:path_provider/path_provider.dart';
-
-import 'package:flutter/services.dart';
-import 'package:ailia_speech/ailia_speech.dart' as ailia_speech_dart;
-import 'package:ailia_speech/ailia_speech_model.dart';
 import 'package:ailia/ailia_license.dart';
+import 'package:ailia_speech/ailia_speech.dart' as speech;
+import 'package:ailia_speech/ailia_speech_model.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:wav/wav.dart';
 
 import 'utils/download_model.dart';
 
@@ -23,123 +22,153 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
-  final _ailiaSpeechModel = AiliaSpeechModel();
-  String _predictText = "Initializing...";
+  static const _senseVoice = speech.AILIA_SPEECH_MODEL_TYPE_SENSEVOICE_SMALL;
+  static const _whisper =
+      speech.AILIA_SPEECH_MODEL_TYPE_WHISPER_MULTILINGUAL_TINY;
+  int _model = _senseVoice;
+  int _quantization = speech.AILIA_SPEECH_QUANTIZATION_NONE;
+  bool _running = false;
+  String _result = '';
 
-  @override
-  void initState() {
-    super.initState();
-    _ailiaSpeechTest();
-  }
-
-  void _intermediateCallback(String text){
-    setState(() {
-      _predictText = text;
+  Future<File> _download(String folder, String name) {
+    return downloadModel(
+        'https://storage.googleapis.com/ailia-models/$folder/$name', name,
+        (file, size) {
+      if (mounted) {
+        setState(() => _result = 'Downloading $file ${size ~/ 1024} KB');
+      }
     });
   }
 
-  Future<File> copyFileFromAssets(String path) async {
-    final byteData = await rootBundle.load('assets/$path');
-    final buffer = byteData.buffer;
-    Directory tempDir = await getTemporaryDirectory();
-    String tempPath = tempDir.path;
-    var filePath = '$tempPath/$path';
-    return File(filePath)
-      .writeAsBytes(buffer.asUint8List(byteData.offsetInBytes, 
-    byteData.lengthInBytes));
-  }
-
-  void progressCallback(String file, int size) {
-      setState(() {
-        _predictText = "Downloading ${file} ${size / 1024} KB";
-      });
-  }
-
-  void _ailiaSpeechTest() async{
+  Future<String> _transcribe() async {
     await AiliaLicense.checkAndDownloadLicense();
+    final data = await rootBundle.load('assets/demo.wav');
+    final wav = await Wav.read(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    final temp = await getTemporaryDirectory();
+    final dict = File('${temp.path}/dict.csv');
+    final bytes = await rootBundle.load('assets/dict.csv');
+    await dict.writeAsBytes(
+        bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes));
 
-    // Load image
-    ByteData data = await rootBundle.load("assets/demo.wav");
-    final wav = await Wav.read(data.buffer.asUint8List());
+    final senseVoice = _model == _senseVoice;
+    final folder = senseVoice ? 'sensevoice' : 'whisper';
+    final encoder = await _download(
+        folder,
+        senseVoice
+            ? (_quantization == speech.AILIA_SPEECH_QUANTIZATION_INT8
+                ? 'sensevoice_small_fp16.onnx'
+                : 'sensevoice_small.onnx')
+            : 'encoder_tiny.opt3.onnx');
+    final decoder = await _download(
+        folder,
+        senseVoice
+            ? 'sensevoice_small.model'
+            : 'decoder_tiny_fix_kv_cache.opt3.onnx');
+    final vad = await _download('silero-vad', 'silero_vad.onnx');
+    final segmentation = await _download('pyannote-audio', 'segmentation.onnx');
+    final embedding =
+        await _download('pyannote-audio', 'speaker-embedding.onnx');
 
-    // Load dict if you want to use word replace
-    File dict = await copyFileFromAssets("dict.csv");
-
-    // Model Selection
-    String remotePath = "https://storage.googleapis.com/ailia-models/whisper/";
-    String encoderModelPath = "encoder_tiny.opt3.onnx";
-    String decoderModelPath = "decoder_tiny_fix_kv_cache.opt3.onnx";
-    int modelType = ailia_speech_dart.AILIA_SPEECH_MODEL_TYPE_WHISPER_MULTILINGUAL_TINY;
-
-    bool sensevoice = true;
-    if (sensevoice) {
-      remotePath = "https://storage.googleapis.com/ailia-models/sensevoice/";
-      encoderModelPath = "sensevoice_small.onnx";
-      decoderModelPath = "sensevoice_small.model";
-      modelType = ailia_speech_dart.AILIA_SPEECH_MODEL_TYPE_SENSEVOICE_SMALL;
+    if (!mounted) return '';
+    setState(() => _result = 'Running inference...');
+    await WidgetsBinding.instance.endOfFrame;
+    final model = AiliaSpeechModel();
+    model.create(false, false, speech.AILIA_ENVIRONMENT_ID_AUTO);
+    try {
+      if (_quantization != speech.AILIA_SPEECH_QUANTIZATION_NONE) {
+        model.setQuantizationMode(_quantization);
+      }
+      model.open(encoder, decoder, vad, 'auto', _model);
+      model.diarization(segmentation, embedding);
+      model.dictionary(dict);
+      final pcm = <double>[];
+      for (int i = 0; i < wav.channels.first.length; i++) {
+        for (final channel in wav.channels) {
+          pcm.add(channel[i]);
+        }
+      }
+      model.pushInputData(pcm, wav.samplesPerSecond, wav.channels.length);
+      model.finalizeInputData();
+      return model.transcribeBatch().map((text) {
+        final speaker = text.personId == speech.AILIA_SPEECH_SPEAKER_ID_UNKNOWN
+            ? 'UNK'
+            : text.personId.toString();
+        return '${text.timeStampBegin} - ${text.timeStampEnd} Speaker.$speaker ${text.text}';
+      }).join('\n');
+    } finally {
+      model.close();
     }
+  }
 
-    print("Downloading model...");
-    downloadModel(remotePath + encoderModelPath, encoderModelPath, progressCallback, (onnx_encoder_file) {
-      downloadModel(remotePath + decoderModelPath, decoderModelPath, progressCallback, (onnx_decoder_file) {
-        downloadModel("https://storage.googleapis.com/ailia-models/silero-vad/silero_vad.onnx", "silero_vad.onnx", progressCallback, (onnx_vad_file) {
-          downloadModel("https://storage.googleapis.com/ailia-models/pyannote-audio/segmentation.onnx", "segmentation.onnx", progressCallback, (onnx_segmentation_file) {
-            downloadModel("https://storage.googleapis.com/ailia-models/pyannote-audio/speaker-embedding.onnx", "speaker-embedding.onnx", progressCallback, (onnx_embedding_gile) {
-              print("Download model success");
-
-              _ailiaSpeechModel.create(false, false, ailia_speech_dart.AILIA_ENVIRONMENT_ID_AUTO);
-              // onnx_vad_file is optional
-              _ailiaSpeechModel.open(onnx_encoder_file, onnx_decoder_file, onnx_vad_file, "auto", modelType);
-              _ailiaSpeechModel.diarization(onnx_segmentation_file, onnx_embedding_gile); // optional
-              _ailiaSpeechModel.dictionary(dict); // optional
-
-              List<double> pcm = List<double>.empty(growable: true);
-
-              for (int i = 0; i < wav.channels[0].length; ++i) {
-                for (int j = 0; j < wav.channels.length; ++j){
-                  pcm.add(wav.channels[j][i]);
-                }
-              }
-
-              //_ailiaSpeechModel.setIntermediateCallback(_intermediateCallback);
-              _ailiaSpeechModel.pushInputData(pcm, wav.samplesPerSecond, wav.channels.length);
-
-              _ailiaSpeechModel.finalizeInputData();
-
-              String transcribe_result = "";
-
-              List<SpeechText> texts = _ailiaSpeechModel.transcribeBatch();
-              for (int i = 0; i < texts.length; i++){
-                String speakerId = "${texts[i].personId}";
-                if (texts[i].personId == ailia_speech_dart.AILIA_SPEECH_SPEAKER_ID_UNKNOWN) {
-                  speakerId = "UNK";
-                }
-                transcribe_result = transcribe_result + "\n${texts[i].timeStampBegin} - ${texts[i].timeStampEnd} Speaker.${speakerId} " + texts[i].text;
-              }
-
-              _ailiaSpeechModel.close();
-
-              print("Sueccess");
-
-              setState(() {
-                _predictText = transcribe_result;
-              });
-            });
-          });
-        });
-      });
+  Future<void> _onRun() async {
+    if (_running) return;
+    setState(() {
+      _running = true;
+      _result = 'Loading...';
     });
+    try {
+      final text = await _transcribe();
+      if (mounted) setState(() => _result = text);
+    } catch (e) {
+      if (mounted) setState(() => _result = 'Error: $e');
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  Widget _dropdown(String label, int value, Map<int, String> options,
+      ValueChanged<int> select) {
+    return Row(children: [
+      SizedBox(width: 116, child: Text(label)),
+      Expanded(
+          child: DropdownButton<int>(
+        value: value,
+        isExpanded: true,
+        onChanged: _running
+            ? null
+            : (item) {
+                if (item != null) setState(() => select(item));
+              },
+        items: options.entries
+            .map((option) =>
+                DropdownMenuItem(value: option.key, child: Text(option.value)))
+            .toList(),
+      )),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       home: Scaffold(
-        appBar: AppBar(
-          title: const Text('ailia AI Speech Flutter Plugin Example'),
-        ),
-        body: Center(
-          child: Text('Result : $_predictText\n'),
+        appBar: AppBar(title: const Text('ailia Speech Sample')),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _dropdown(
+                'Model:',
+                _model,
+                const {
+                  _senseVoice: 'SenseVoice Small',
+                  _whisper: 'Whisper Tiny',
+                },
+                (value) => _model = value),
+            _dropdown(
+                'Quantization:',
+                _quantization,
+                const {
+                  speech.AILIA_SPEECH_QUANTIZATION_NONE: 'NONE',
+                  speech.AILIA_SPEECH_QUANTIZATION_INT8: 'INT8',
+                },
+                (value) => _quantization = value),
+            const SizedBox(height: 16),
+            ElevatedButton(
+                onPressed: _running ? null : _onRun, child: const Text('Run')),
+            const SizedBox(height: 16),
+            Text(_result),
+          ]),
         ),
       ),
     );

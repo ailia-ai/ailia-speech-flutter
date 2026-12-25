@@ -27,16 +27,15 @@ Future<String> getModelPath(String path) async {
   return filePath;
 }
 
-void downloadModel(
+Future<File> downloadModel(
   String url,
   String filename,
-  Function progressCallback,
-  Function downloadCallback
+  void Function(String filename, int downloaded) progressCallback,
 ) async {
   var filePath = await getModelPath(filename);
-  if (File(filePath).existsSync()) {
-    downloadCallback(File(filePath));
-    return;
+  final File file = File(filePath);
+  if (file.existsSync()) {
+    return file;
   }
   // create the folder if not exists.
   final Directory dir = Directory(p.dirname(filePath));
@@ -45,66 +44,38 @@ void downloadModel(
   }
 
   var httpClient = http.Client();
-  var request = http.Request('GET', Uri.parse(url));
-  var response = httpClient.send(request);
+  File tempFile = File('$filePath.tmp');
 
-  int downloaded = 0;
-  final stopwatch = Stopwatch()..start();
+  try {
+    var request = http.Request('GET', Uri.parse(url));
+    http.StreamedResponse response = await httpClient.send(request);
 
-  var tempFilename = '$filePath.tmp';
-  File tempFile = File(tempFilename);
-  IOSink tempFileSink = tempFile.openWrite();
-  bool hasIOError = false;
-  dynamic ioError;
+    if (response.statusCode != 200) {
+      throw Exception("$filename : ${response.statusCode}");
+    }
 
-  response.asStream().listen((http.StreamedResponse r) {
-    tempFileSink.done.catchError((e) {
-      hasIOError = true;
-      ioError = e;
-    });
-
-    r.stream.listen(
-      (List<int> chunk) {
-        progressCallback(filename, downloaded);
-
-        if (!hasIOError) {
-          tempFileSink.add(chunk);
-        } else {
-          return;
-        }
+    IOSink tempFileSink = tempFile.openWrite();
+    try {
+      int downloaded = 0;
+      await tempFileSink.addStream(response.stream.map((chunk) {
         downloaded += chunk.length;
-      },
-      onDone: () async {
-        stopwatch.stop();
+        progressCallback(filename, downloaded);
+        return chunk;
+      }));
+    } finally {
+      // Reports the write failure as well, so it must run on both paths.
+      await tempFileSink.close();
+    }
 
-        await tempFileSink.close();
+    await tempFile.rename(filePath);
+  } catch (e) {
+    if (tempFile.existsSync()) {
+      await tempFile.delete();
+    }
+    rethrow;
+  } finally {
+    httpClient.close();
+  }
 
-        if (hasIOError) {
-          await tempFile.delete();
-          throw Exception("$filename : ${ioError.toString()}");
-          return;
-        }
-
-        if (r.statusCode != 200) {
-          await tempFile.delete();
-          throw Exception("$filename : ${r.statusCode}");
-          return;
-        }
-
-        try {
-          await tempFile.rename(filePath);
-        } on FileSystemException catch (e) {
-          await tempFile.delete();
-          throw Exception("$filename : ${e.toString()}");
-        }
-
-        progressCallback(filename, 0);
-      
-        downloadCallback(File(filePath));
-      },
-      onError: (_) {
-        stopwatch.stop();
-      },
-    );
-  });
+  return file;
 }
